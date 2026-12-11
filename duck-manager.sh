@@ -1685,7 +1685,7 @@ menu_create_rule() {
     if service_is_running; then
         msg_ok "後台守護進程已就緒，規則已開始自動輪詢!"
     else
-        msg_warn "後台守護進程啟動異常，請查看選項 [8] 中的守護進程日誌"
+        msg_warn "後台守護進程啟動異常，請檢查日誌: ${DAEMON_LOG}"
     fi
 
     pause_enter
@@ -2291,312 +2291,23 @@ sync_all_rules() {
 }
 
 # ==============================================================================
-# 菜單功能 8: 查看運行日誌 & 服務狀態
-# ==============================================================================
-menu_logs_and_status() {
-    while true; do
-        clear_screen
-        printf "%s==================== 運行日誌 & 服務狀態 ====================%s\n\n" "$C_CYAN" "$C_RESET"
-
-        if service_is_running; then
-            local pid=""
-            pid="$(get_daemon_pid || true)"
-            printf "  服務狀態 : %s運行中%s (引擎: %s, PID: %s)\n" "$C_GREEN" "$C_RESET" "$(service_engine_name)" "${pid:-systemd}"
-        else
-            printf "  服務狀態 : %s未運行%s (引擎: %s)\n" "$C_RED" "$C_RESET" "$(service_engine_name)"
-        fi
-        printf "  守護日誌 : %s\n" "$DAEMON_LOG"
-        printf "  配置目錄 : %s\n\n" "$CONFIG_DIR"
-
-        printf "  [1] 查看守護進程日誌 (最近 40 行)\n"
-        printf "  [2] 實時追蹤守護進程日誌 (Ctrl+C 返回)\n"
-        printf "  [3] 查看指定規則的同步日誌\n"
-        printf "  [4] 重啟後台同步服務\n"
-        printf "  [5] 啟動 / 停止後台服務\n"
-        printf "  [0] 返回主菜單\n"
-        printf "\n請選擇 [0-5]: "
-
-        local ch=""
-        IFS= read -r ch || return 0
-        case "$(trim "$ch")" in
-            1)
-                printf "\n%s--- 守護進程最近日誌 ---%s\n" "$C_CYAN" "$C_RESET"
-                if [[ -f "$DAEMON_LOG" ]]; then
-                    tail -n 40 "$DAEMON_LOG"
-                else
-                    printf "(暫無日誌)\n"
-                fi
-                pause_enter
-                ;;
-            2)
-                if [[ -f "$DAEMON_LOG" ]]; then
-                    printf "\n%s正在實時追蹤日誌，按 Ctrl+C 返回...%s\n" "$C_DIM" "$C_RESET"
-                    trap ':' INT
-                    tail -f "$DAEMON_LOG" || true
-                    trap - INT
-                else
-                    msg_warn "暫無日誌文件"
-                    pause_enter
-                fi
-                ;;
-            3)
-                local rid=""
-                if rid="$(select_rule_interactive "請選擇要查看日誌的規則")"; then
-                    local lf
-                    lf="$(rule_log_path "$rid")"
-                    printf "\n%s--- 規則 %s 最近 40 行日誌 ---%s\n" "$C_CYAN" "$rid" "$C_RESET"
-                    if [[ -f "$lf" ]]; then
-                        tail -n 40 "$lf"
-                    else
-                        printf "(暫無日誌)\n"
-                    fi
-                fi
-                pause_enter
-                ;;
-            4)
-                msg_info "正在重啟後台同步服務..."
-                if service_restart; then
-                    msg_ok "服務重啟成功"
-                else
-                    msg_err "服務重啟失敗"
-                fi
-                pause_enter
-                ;;
-            5)
-                if service_is_running; then
-                    msg_info "正在停止後台同步服務..."
-                    service_stop
-                    msg_ok "服務已停止"
-                else
-                    msg_info "正在啟動後台同步服務..."
-                    if service_start; then
-                        msg_ok "服務已啟動"
-                    else
-                        msg_err "服務啟動失敗"
-                    fi
-                fi
-                pause_enter
-                ;;
-            0|"") return 0 ;;
-        esac
-    done
-}
-
-# ==============================================================================
-# 菜單功能 9: 掃描並導入系統現有 DuckDNS 腳本/定時任務
-# ==============================================================================
-menu_import_existing() {
-    clear_screen
-    printf "%s==================== 掃描並導入現有 DuckDNS 規則 ====================%s\n\n" "$C_CYAN" "$C_RESET"
-    msg_info "正在掃描系統 crontab 及常見目錄中的 DuckDNS 配置..."
-
-    local -a scan_files=()
-    local -a found_domains=()
-    local -a found_tokens=()
-    local -a found_sources=()
-    local -A seen_pairs=()
-
-    # 收集候選腳本與 cron 文件
-    local f
-    shopt -s nullglob
-    for f in /etc/crontab /etc/cron.d/* /root/duckdns/*.sh /home/*/duckdns/*.sh /opt/duckdns/*.sh "${HOME}/duckdns/"*.sh; do
-        [[ -r "$f" && -f "$f" ]] && scan_files+=("$f")
-    done
-    shopt -u nullglob
-
-    # 讀取 crontab 並追蹤其中引用的 .sh 腳本
-    local cron_tmp="${RUN_DIR}/cron_scan.$$"
-    crontab -l 2>/dev/null > "$cron_tmp" || true
-    if [[ -s "$cron_tmp" ]]; then
-        scan_files+=("$cron_tmp")
-        local ref_script
-        while IFS= read -r ref_script; do
-            ref_script="${ref_script/#\~/$HOME}"
-            [[ -r "$ref_script" && -f "$ref_script" ]] && scan_files+=("$ref_script")
-        done < <(grep -oiE '(/[^[:space:]"'"'"']+\.sh|~[^[:space:]"'"'"']+\.sh)' "$cron_tmp" 2>/dev/null | sort -u || true)
-    fi
-
-    local url_line dom tok norm_dom clean_tok key src_label
-    for f in "${scan_files[@]}"; do
-        [[ -r "$f" ]] || continue
-        while IFS= read -r url_line; do
-            dom="$(printf '%s' "$url_line" | sed -nE 's/.*[?&]domains=([^&"'"'"'[:space:]]+).*/\1/p')"
-            tok="$(printf '%s' "$url_line" | sed -nE 's/.*[?&]token=([^&"'"'"'[:space:]]+).*/\1/p')"
-            [[ -z "$dom" || -z "$tok" ]] && continue
-            norm_dom="$(normalize_domains "$dom" 2>/dev/null || true)"
-            clean_tok="$(sanitize_token "$tok" 2>/dev/null || true)"
-            [[ -z "$norm_dom" || -z "$clean_tok" ]] && continue
-            key="${norm_dom}|${clean_tok}"
-            if [[ -z "${seen_pairs[$key]:-}" ]]; then
-                seen_pairs["$key"]=1
-                found_domains+=("$norm_dom")
-                found_tokens+=("$clean_tok")
-                src_label="$f"
-                [[ "$f" == "$cron_tmp" ]] && src_label="crontab"
-                found_sources+=("$src_label")
-            fi
-        done < <(grep -i "duckdns.org/update" "$f" 2>/dev/null || true)
-    done
-    rm -f "$cron_tmp" 2>/dev/null || true
-
-    if [[ "${#found_domains[@]}" -eq 0 ]]; then
-        msg_warn "未在系統常見位置及 crontab 中掃描到現有 DuckDNS 規則"
-        printf "\n提示: 若您的舊腳本在其他路徑，可直接通過主菜單 [1] 粘貼域名與 Token 創建。\n"
-        pause_enter
-        return 0
-    fi
-
-    printf "\n共掃描到 %d 條現有 DuckDNS 規則:\n\n" "${#found_domains[@]}"
-    local i
-    for (( i=0; i<${#found_domains[@]}; i++ )); do
-        printf "  [%d] 域名: %-26s  Token: %-22s  來源: %s\n" \
-            "$((i + 1))" "$(format_domains_display "${found_domains[$i]}")" \
-            "$(mask_token "${found_tokens[$i]}")" "${found_sources[$i]}"
-    done
-
-    printf "\n是否全部導入至 Duck-Manager 統一管理? [Y/n]: "
-    local ans=""
-    IFS= read -r ans || return 0
-    if [[ "$ans" =~ ^[nN]$ ]]; then
-        msg_info "已取消導入"
-        pause_enter
-        return 0
-    fi
-
-    local imported=0 rid
-    for (( i=0; i<${#found_domains[@]}; i++ )); do
-        rid="$(make_rule_id "${found_domains[$i]}")"
-        save_rule_config "$rid" "${found_domains[$i]}" "${found_tokens[$i]}" "$DEFAULT_INTERVAL" "false" "$DEFAULT_IP_MODE" "$DEFAULT_FAST_RETRY" "$DEFAULT_HEARTBEAT"
-        msg_ok "已導入規則: ${rid} ($(format_domains_display "${found_domains[$i]}"))"
-        imported=$(( imported + 1 ))
-    done
-
-    if [[ "$imported" -gt 0 ]]; then
-        service_reload_or_start
-        msg_info "正在測試同步已導入的規則..."
-        sync_all_rules 1 1 || true
-        printf "\n%s提示: 如舊 crontab 中仍有重複的 DuckDNS 任務，建議執行 crontab -e 註釋或移除舊條目以避免重複更新。%s\n" "$C_YELLOW" "$C_RESET"
-    fi
-    pause_enter
-}
-
-# ==============================================================================
-# 菜單功能 10: 進階設置 (重試策略 / 公網 IP 診斷 / 更新 / 卸載)
-# ==============================================================================
-run_ip_diagnostics() {
-    clear_screen
-    printf "%s==================== 本機公網 IP 診斷測試 ====================%s\n\n" "$C_CYAN" "$C_RESET"
-    detect_http_client || { msg_err "未檢測到 curl 或 wget"; pause_enter; return 1; }
-    printf "  HTTP 客戶端 : %s\n" "$HTTP_CLIENT"
-    printf "  本機全局IPv6: %s\n\n" "$( has_global_ipv6 && echo "已檢測到" || echo "未檢測到" )"
-
-    printf "  正在測試 IPv4 探測節點:\n"
-    local url body ip
-    for url in "${IPV4_ENDPOINTS[@]}"; do
-        if body="$(http_get "$url" 4 4 0)" && ip="$(extract_ip_from_response "$url" "$body")" && is_valid_ipv4 "$ip"; then
-            printf "    %s[OK]%s %-38s -> %s\n" "$C_GREEN" "$C_RESET" "$url" "$ip"
-        else
-            printf "    %s[--]%s %-38s -> 不可用/逾時\n" "$C_RED" "$C_RESET" "$url"
-        fi
-    done
-
-    printf "\n  正在測試 IPv6 探測節點:\n"
-    for url in "${IPV6_ENDPOINTS[@]}"; do
-        if body="$(http_get "$url" 6 4 0)" && ip="$(extract_ip_from_response "$url" "$body")" && is_valid_ipv6 "$ip"; then
-            printf "    %s[OK]%s %-38s -> %s\n" "$C_GREEN" "$C_RESET" "$url" "$ip"
-        else
-            printf "    %s[--]%s %-38s -> 不可用/無IPv6\n" "$C_DIM" "$C_RESET" "$url"
-        fi
-    done
-    pause_enter
-}
-
-menu_advanced() {
-    while true; do
-        load_global_config
-        clear_screen
-        printf "%s==================== 進階設置 ====================%s\n\n" "$C_CYAN" "$C_RESET"
-        printf "  失敗快速重試 : %s (初始: %ds, 最大間隔: %ds, 手動連續重試: %d 次)\n\n" \
-            "$( [[ "$DEFAULT_FAST_RETRY" == "true" ]] && echo "默認開啟" || echo "默認關閉" )" \
-            "$DEFAULT_RETRY_INITIAL" "$DEFAULT_RETRY_MAX" "$DEFAULT_RETRY_BURST"
-        printf "  [1] 配置失敗快速重試策略\n"
-        printf "  [2] 本機公網 IP (IPv4/IPv6) 診斷測試\n"
-        printf "  [3] 檢查並更新 Duck-Manager (從 GitHub)\n"
-        printf "  [4] 卸載 Duck-Manager\n"
-        printf "  [0] 返回主菜單\n"
-        printf "\n請選擇 [0-4]: "
-
-        local ch=""
-        IFS= read -r ch || return 0
-        case "$(trim "$ch")" in
-            1)
-                printf "\n默認開啟失敗快速重試? [Y/n] (當前: %s): " "$DEFAULT_FAST_RETRY"
-                local en=""
-                IFS= read -r en || continue
-                if [[ "$en" =~ ^[nN]$ ]]; then
-                    DEFAULT_FAST_RETRY="false"
-                elif [[ "$en" =~ ^[yY]$ ]]; then
-                    DEFAULT_FAST_RETRY="true"
-                fi
-
-                printf "初始快速重試間隔秒數 (當前 %ds，回車保持): " "$DEFAULT_RETRY_INITIAL"
-                local ri=""
-                IFS= read -r ri || true
-                [[ "$ri" =~ ^[0-9]+$ && "$ri" -ge 1 ]] && DEFAULT_RETRY_INITIAL="$ri"
-
-                printf "快速重試最大間隔秒數 (當前 %ds，回車保持): " "$DEFAULT_RETRY_MAX"
-                local rm_in=""
-                IFS= read -r rm_in || true
-                [[ "$rm_in" =~ ^[0-9]+$ && "$rm_in" -ge "$DEFAULT_RETRY_INITIAL" ]] && DEFAULT_RETRY_MAX="$rm_in"
-
-                save_global_config
-                local rid
-                while IFS= read -r rid; do
-                    [[ -z "$rid" ]] && continue
-                    load_rule_config "$rid" || continue
-                    save_rule_config "$rid" "$R_DOMAINS" "$R_TOKEN" "$R_INTERVAL" "$R_PAUSED" "$R_IP_MODE" "$DEFAULT_FAST_RETRY" "$R_HEARTBEAT" "$R_CREATED_AT"
-                done < <(list_rule_ids)
-                service_reload_or_start
-                msg_ok "快速重試策略已保存並套用到所有規則"
-                pause_enter
-                ;;
-            2)
-                run_ip_diagnostics
-                ;;
-            3)
-                printf "\n"
-                do_self_update || true
-                pause_enter
-                ;;
-            4)
-                do_uninstall
-                pause_enter
-                ;;
-            0|"") return 0 ;;
-        esac
-    done
-}
-
-# ==============================================================================
 # 主菜單循環
 # ==============================================================================
 main_menu() {
     while true; do
         clear_screen
         print_dashboard_header
-        printf "  %s[1]%s  創建新規則 (只需粘貼域名和 Token，可選只同步 IPv4)\n" "$C_GREEN" "$C_RESET"
-        printf "  %s[2]%s  管理現有規則 (詳情 / 編輯 / 手動同步 / 日誌 / 單獨暫停或刪除)\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[3]%s  暫停 / 恢復規則 (支持單條或全部一鍵暫停/恢復)\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[4]%s  設置輪詢間隔 (默認越短越好: 10 秒，最低 5 秒)\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[5]%s  設置 IP 同步模式 (一鍵只同步 IPv4 / 自動雙棧 / 只同步 IPv6)\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[6]%s  清除規則 (刪除單條規則或一鍵清除全部規則)\n" "$C_RED" "$C_RESET"
-        printf "  %s[7]%s  立即同步全部規則\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[8]%s  查看運行日誌 & 服務狀態\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[9]%s  掃描並導入系統現有 DuckDNS 規則\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[10]%s 進階設置 (快速重試策略 / IP 診斷 / 更新腳本 / 卸載)\n" "$C_CYAN" "$C_RESET"
-        printf "  %s[0]%s  退出\n" "$C_DIM" "$C_RESET"
+        printf "  %s[1]%s 創建新規則 (只需粘貼域名和 Token，可選只同步 IPv4)\n" "$C_GREEN" "$C_RESET"
+        printf "  %s[2]%s 管理現有規則 (詳情 / 編輯 / 手動同步 / 日誌 / 單獨暫停或刪除)\n" "$C_CYAN" "$C_RESET"
+        printf "  %s[3]%s 暫停 / 恢復規則 (支持單條或全部一鍵暫停/恢復)\n" "$C_CYAN" "$C_RESET"
+        printf "  %s[4]%s 設置輪詢間隔 (默認越短越好: 10 秒，最低 5 秒)\n" "$C_CYAN" "$C_RESET"
+        printf "  %s[5]%s 設置 IP 同步模式 (一鍵只同步 IPv4 / 自動雙棧 / 只同步 IPv6)\n" "$C_CYAN" "$C_RESET"
+        printf "  %s[6]%s 清除規則 (刪除單條規則或一鍵清除全部規則)\n" "$C_RED" "$C_RESET"
+        printf "  %s[7]%s 更新腳本 (從 GitHub 在線更新 Duck-Manager)\n" "$C_CYAN" "$C_RESET"
+        printf "  %s[8]%s 卸載 Duck-Manager\n" "$C_RED" "$C_RESET"
+        printf "  %s[0]%s 退出\n" "$C_DIM" "$C_RESET"
         printf "%s====================================================================================%s\n" "$C_CYAN" "$C_RESET"
-        printf "請輸入選項 [0-10]: "
+        printf "請輸入選項 [0-8]: "
 
         local choice=""
         if ! IFS= read -r choice; then
@@ -2606,26 +2317,31 @@ main_menu() {
         choice="$(trim "$choice")"
 
         case "$choice" in
-            1)  menu_create_rule ;;
-            2)  menu_manage_rules ;;
-            3)  menu_pause_resume ;;
-            4)  menu_set_interval ;;
-            5)  menu_set_ip_mode ;;
-            6)  menu_clear_rules ;;
+            1) menu_create_rule ;;
+            2) menu_manage_rules ;;
+            3) menu_pause_resume ;;
+            4) menu_set_interval ;;
+            5) menu_set_ip_mode ;;
+            6) menu_clear_rules ;;
             7)
                 printf "\n"
-                sync_all_rules 1 1 || true
+                if do_self_update; then
+                    pause_enter
+                    [[ -x "$BIN_PATH" ]] && exec "$BIN_PATH"
+                else
+                    pause_enter
+                fi
+                ;;
+            8)
+                do_uninstall
                 pause_enter
                 ;;
-            8)  menu_logs_and_status ;;
-            9)  menu_import_existing ;;
-            10) menu_advanced ;;
             0|q|Q)
                 printf "\n感謝使用 Duck-Manager! (後台規則將持續自動運行)\n"
                 exit 0
                 ;;
             *)
-                msg_err "無效選項，請輸入 0 到 10 之間的數字"
+                msg_err "無效選項，請輸入 0 到 8 之間的數字"
                 sleep 1
                 ;;
         esac

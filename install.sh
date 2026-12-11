@@ -36,25 +36,16 @@ if [ "$BASH_MAJOR" -lt 4 ]; then
     exit 1
 fi
 
-# 確定下載工具 (優先 wget，回退 curl)
-DOWNLOADER=""
-if command -v wget >/dev/null 2>&1; then
-    DOWNLOADER="wget"
-elif command -v curl >/dev/null 2>&1; then
-    DOWNLOADER="curl"
-else
-    err "未檢測到 wget 或 curl，請先安裝其中之一"
+# 檢查 wget
+if ! command -v wget >/dev/null 2>&1; then
+    err "未檢測到 wget，請先安裝 wget 後重試"
     exit 1
 fi
 
 download_file() {
     url="$1"
     dest="$2"
-    if [ "$DOWNLOADER" = "wget" ]; then
-        wget -qO "$dest" "$url" 2>/dev/null
-    else
-        curl -fsSL "$url" -o "$dest" 2>/dev/null
-    fi
+    wget -qO "$dest" "$url" 2>/dev/null
 }
 
 # 判斷權限與安裝路徑
