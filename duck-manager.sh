@@ -44,7 +44,7 @@ init_paths() {
         STATE_DIR="${BASE_DIR}/state"
         LOG_DIR="${BASE_DIR}/log"
         RUN_DIR="${BASE_DIR}/run"
-        BIN_PATH="${BASE_DIR}/bin/duck-manager"
+        BIN_PATH="${BASE_DIR}/bin/hiduck"
         SYSTEMD_UNIT=""
     elif [[ "$IS_ROOT" -eq 1 ]]; then
         CONFIG_DIR="/etc/duck-manager"
@@ -54,7 +54,7 @@ init_paths() {
         STATE_DIR="/var/lib/duck-manager/state"
         LOG_DIR="/var/log/duck-manager"
         RUN_DIR="/run/duck-manager"
-        BIN_PATH="/usr/local/bin/duck-manager"
+        BIN_PATH="/usr/local/bin/hiduck"
         SYSTEMD_UNIT="/etc/systemd/system/${SERVICE_NAME}.service"
     else
         CONFIG_DIR="${HOME}/.config/duck-manager"
@@ -64,7 +64,7 @@ init_paths() {
         STATE_DIR="${HOME}/.local/share/duck-manager/state"
         LOG_DIR="${HOME}/.local/share/duck-manager/log"
         RUN_DIR="${HOME}/.local/share/duck-manager/run"
-        BIN_PATH="${HOME}/.local/bin/duck-manager"
+        BIN_PATH="${HOME}/.local/bin/hiduck"
         SYSTEMD_UNIT=""
     fi
 
@@ -1344,22 +1344,17 @@ self_install_if_needed() {
     if [[ -n "$src_real" && -r "$src_real" ]]; then
         tr -d '\r' < "$src_real" > "${BIN_PATH}.tmp.$$" && mv -f "${BIN_PATH}.tmp.$$" "$BIN_PATH"
         chmod 755 "$BIN_PATH"
-        msg_ok "已自動安裝命令至: ${BIN_PATH} (後續可直接輸入 duck-manager 打開菜單)"
+        msg_ok "已自動安裝命令至: ${BIN_PATH} (後續可直接輸入 hiduck 喚起菜單)"
     else
         # 通過管道執行 (如 wget -qO- ... | sudo bash)
         msg_info "檢測到管道方式運行，正在從 GitHub 下載並安裝至 ${BIN_PATH}..."
         if download_repo_file "duck-manager.sh" "$BIN_PATH"; then
             chmod 755 "$BIN_PATH"
-            msg_ok "安裝成功! 後續可隨時運行: duck-manager"
+            msg_ok "安裝成功! 後續可隨時直接輸入 hiduck 喚起菜單"
         else
             msg_err "從 ${REPO_URL} 下載失敗，請檢查網絡連接"
             exit 1
         fi
-    fi
-
-    # 創建便捷軟鏈接 (root 模式且不覆蓋已有同名命令)
-    if [[ "$IS_ROOT" -eq 1 && ! -e /usr/local/bin/duckdns ]]; then
-        ln -sf "$BIN_PATH" /usr/local/bin/duckdns 2>/dev/null || true
     fi
 }
 
@@ -1412,10 +1407,15 @@ do_uninstall() {
     fi
     remove_cron_watchdog
 
-    if [[ "$IS_ROOT" -eq 1 && -L /usr/local/bin/duckdns ]]; then
-        local link_target
-        link_target="$(readlink /usr/local/bin/duckdns 2>/dev/null || true)"
-        [[ "$link_target" == "$BIN_PATH" ]] && rm -f /usr/local/bin/duckdns
+    if [[ "$IS_ROOT" -eq 1 ]]; then
+        local legacy_link
+        for legacy_link in /usr/local/bin/duckdns /usr/local/bin/duck-manager; do
+            if [[ -L "$legacy_link" ]]; then
+                local link_target
+                link_target="$(readlink "$legacy_link" 2>/dev/null || true)"
+                [[ "$link_target" == "$BIN_PATH" ]] && rm -f "$legacy_link"
+            fi
+        done
     fi
 
     if [[ "$purge_data" -eq 1 ]]; then
@@ -2357,17 +2357,17 @@ Duck-Manager v${VERSION} — Linux DuckDNS DDNS 菜單化管理工具
 倉庫地址: ${REPO_URL}
 
 用法:
-  duck-manager                         打開交互式管理菜單
-  duck-manager --status                非交互式查看所有規則與服務狀態
-  duck-manager --sync-rule <規則ID>    立即同步指定規則 (帶快速重試)
-  duck-manager --sync-all              立即同步全部未暫停規則
-  duck-manager --daemon                前台運行後台守護進程 (供 systemd 使用)
-  duck-manager --ensure-daemon         確保守護進程正在運行 (供 cron 守護使用)
-  duck-manager --install               安裝全局命令與後台服務
-  duck-manager --update                從 GitHub 更新腳本
-  duck-manager --uninstall             卸載 Duck-Manager
-  duck-manager --version | -v          顯示版本號
-  duck-manager --help | -h             顯示本幫助
+  hiduck                         打開交互式管理菜單
+  hiduck --status                非交互式查看所有規則與服務狀態
+  hiduck --sync-rule <規則ID>    立即同步指定規則 (帶快速重試)
+  hiduck --sync-all              立即同步全部未暫停規則
+  hiduck --daemon                前台運行後台守護進程 (供 systemd 使用)
+  hiduck --ensure-daemon         確保守護進程正在運行 (供 cron 守護使用)
+  hiduck --install               安裝全局命令與後台服務
+  hiduck --update                從 GitHub 更新腳本
+  hiduck --uninstall             卸載 Duck-Manager
+  hiduck --version | -v          顯示版本號
+  hiduck --help | -h             顯示本幫助
 
 一鍵安裝命令:
   wget -qO- ${RAW_BASE_MAIN}/install.sh | sudo bash
@@ -2454,7 +2454,7 @@ main() {
             if has_systemd; then
                 install_systemd_service
             fi
-            msg_ok "安裝完成! 請執行 duck-manager 打開菜單"
+            msg_ok "安裝完成! 請直接輸入 hiduck 喚起菜單"
             exit 0
             ;;
         --update)
@@ -2472,7 +2472,7 @@ main() {
                 if [[ -r /dev/tty && -t 1 ]]; then
                     exec "$BIN_PATH" </dev/tty
                 else
-                    msg_ok "安裝完成! 請執行: duck-manager"
+                    msg_ok "安裝完成! 請直接輸入: hiduck"
                     exit 0
                 fi
             else

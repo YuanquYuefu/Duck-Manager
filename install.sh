@@ -61,7 +61,7 @@ if [ "$(id -u)" -ne 0 ]; then
     fi
 fi
 
-INSTALL_PATH="${INSTALL_DIR}/duck-manager"
+INSTALL_PATH="${INSTALL_DIR}/hiduck"
 TMP_RAW="$(mktemp /tmp/duck-manager.XXXXXX)"
 TMP_CLEAN="$(mktemp /tmp/duck-manager-clean.XXXXXX)"
 trap 'rm -f "$TMP_RAW" "$TMP_CLEAN"' EXIT
@@ -93,15 +93,11 @@ $SUDO mkdir -p "$INSTALL_DIR"
 $SUDO cp "$TMP_CLEAN" "$INSTALL_PATH"
 $SUDO chmod 755 "$INSTALL_PATH"
 
-if [ "$INSTALL_DIR" = "/usr/local/bin" ] && [ ! -e /usr/local/bin/duckdns ]; then
-    $SUDO ln -sf "$INSTALL_PATH" /usr/local/bin/duckdns 2>/dev/null || true
-fi
-
 ok "Duck-Manager 已安裝至: ${INSTALL_PATH}"
 if [ "$INSTALL_DIR" = "/usr/local/bin" ]; then
-    info "後續可隨時在終端輸入 'duck-manager' 或 'duckdns' 打開管理菜單"
+    info "後續可隨時在終端直接輸入 'hiduck' 喚起管理菜單"
 else
-    info "後續可運行: ${INSTALL_PATH}"
+    info "後續可運行: ${INSTALL_PATH} (建議將 ${INSTALL_DIR} 加入 PATH 後直接輸入 hiduck)"
 fi
 
 # 若處於交互式終端且未指定 --no-launch，自動啟動管理菜單

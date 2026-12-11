@@ -19,12 +19,10 @@
 wget -qO- https://raw.githubusercontent.com/YuanquYuefu/Duck-Manager/main/install.sh | sudo bash
 ```
 
-安裝完成後會自動打開菜單，後續隨時輸入以下任一命令再次進入：
+安裝完成後會自動打開菜單，後續隨時在終端直接輸入以下命令即可喚起菜單：
 
 ```bash
-sudo duck-manager
-# 或
-sudo duckdns
+hiduck
 ```
 
 ---
@@ -49,17 +47,17 @@ sudo duckdns
 除交互式菜單外，也可直接通過 CLI 調用：
 
 ```bash
-duck-manager --status              # 查看所有規則與服務狀態
-duck-manager --sync-all            # 立即強制同步全部規則
-duck-manager --sync-rule <規則ID>   # 立即強制同步指定規則
-duck-manager --update              # 從 GitHub 在線更新
-duck-manager --uninstall           # 卸載 Duck-Manager
-duck-manager --help                # 查看完整幫助
+hiduck --status              # 查看所有規則與服務狀態
+hiduck --sync-all            # 立即強制同步全部規則
+hiduck --sync-rule <規則ID>   # 立即強制同步指定規則
+hiduck --update              # 從 GitHub 在線更新
+hiduck --uninstall           # 卸載 Duck-Manager
+hiduck --help                # 查看完整幫助
 ```
 
 ## 文件路徑說明 (root 模式)
 
-- 主程序：`/usr/local/bin/duck-manager`
+- 主程序：`/usr/local/bin/hiduck`
 - 全局配置：`/etc/duck-manager/config.conf`
 - 規則配置：`/etc/duck-manager/rules/<規則ID>.conf`（權限 `600`）
 - 規則獨立腳本：`/etc/duck-manager/scripts/<規則ID>.sh`
